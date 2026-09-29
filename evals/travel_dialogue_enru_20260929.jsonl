@@ -1,0 +1,22 @@
+{"id":"B01","scenario":"托运行李","route":"en-ru","source":"I'm flying from Guangzhou to Murmansk via Sheremetyevo Airport. Can this suitcase be checked through to my final destination, or do I need to collect it in Moscow and check it in again?"}
+{"id":"B02","scenario":"托运行李","route":"en-ru","source":"My suitcase is two kilograms overweight. How much extra do I need to pay? If it's too expensive, can I take a few clothes out now?"}
+{"id":"B03","scenario":"托运行李","route":"en-ru","source":"My baggage tag says MMK, but my next boarding pass only says SVO. Could you check where my suitcase will actually end up?"}
+{"id":"B04","scenario":"托运行李","route":"en-ru","source":"I waited after landing, but my checked bag never arrived. I'm leaving Murmansk early tomorrow morning. Can you deliver the suitcase to my hotel?"}
+{"id":"B05","scenario":"托运行李","route":"ru-en","source":"Ваш чемодан оформлен до Мурманска, в Москве получать его не нужно. Но на пересадке вам придётся ещё раз пройти досмотр."}
+{"id":"B06","scenario":"托运行李","route":"ru-en","source":"Пауэрбанк нельзя сдавать в багаж. Достаньте его из чемодана и возьмите с собой в салон, пожалуйста."}
+{"id":"B07","scenario":"托运行李","route":"ru-en","source":"За перевес нужно доплатить две тысячи рублей. Если хотите, можете сначала переложить часть вещей в ручную кладь."}
+{"id":"B08","scenario":"托运行李","route":"ru-en","source":"Мы нашли ваш чемодан, но он прилетит только завтра вечером. Оставьте адрес гостиницы, и курьер привезёт его туда."}
+{"id":"A01","scenario":"追极光","route":"en-ru","source":"If the clouds are too thick to see the northern lights tonight, can we move the trip to tomorrow night? If we can't, how much will I be charged?"}
+{"id":"A02","scenario":"追极光","route":"en-ru","source":"It's my first time in Murmansk to see the northern lights, and I don't want to drive too far. Is there a darker spot about an hour away by car?"}
+{"id":"A03","scenario":"追极光","route":"en-ru","source":"If the road to Teriberka is closed because of the weather, please tell me as early as you can. I don't want to drive out there at midnight only to find that we can't get through."}
+{"id":"A04","scenario":"追极光","route":"en-ru","source":"After we finish taking photos, could you drop me off in the city on your way back? My hotel is quite far from the meeting point."}
+{"id":"A05","scenario":"追极光","route":"ru-en","source":"Если облака не разойдутся, сегодня мы никуда не поедем. Завтра утром сообщим, можно ли перенести поездку."}
+{"id":"A06","scenario":"追极光","route":"ru-en","source":"Дорогу в Териберку могут закрыть из-за метели. Если это случится, мы останемся в Мурманске и вернём вам деньги."}
+{"id":"A07","scenario":"追极光","route":"ru-en","source":"Северное сияние нельзя обещать заранее. Даже при хорошем прогнозе иногда приходится ждать на улице несколько часов."}
+{"id":"M01","scenario":"地铁问路","route":"en-ru","source":"Excuse me, where's the nearest metro station? I'm pulling a large suitcase, so an entrance with an elevator would be best."}
+{"id":"M02","scenario":"地铁问路","route":"en-ru","source":"I'm going to Red Square. Which metro line should I take? If I need to change lines, please tell me which station to get off at."}
+{"id":"M03","scenario":"地铁问路","route":"en-ru","source":"My phone has no internet. Can I tap my bank card to enter the metro here, or do I need to buy a ticket from the machine first?"}
+{"id":"M04","scenario":"地铁问路","route":"en-ru","source":"I think I got on a train going the wrong way. If I get off now, can I catch one back from the opposite platform?"}
+{"id":"M05","scenario":"地铁问路","route":"ru-en","source":"Идите прямо до светофора, потом поверните налево. Вход в метро будет за аптекой, пешком минут пять."}
+{"id":"M06","scenario":"地铁问路","route":"ru-en","source":"На этой станции лифт не работает. С большим чемоданом вам удобнее зайти с другой стороны улицы."}
+{"id":"M07","scenario":"地铁问路","route":"ru-en","source":"Вы сели не в ту сторону. Выходить из метро не нужно: перейдите на противоположную платформу."}

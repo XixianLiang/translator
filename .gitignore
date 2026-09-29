@@ -1,0 +1,11 @@
+.state/
+__pycache__/
+*.pyc
+android/.gradle/
+android/**/build/
+.venv/
+.venv-*/
+models/
+references/
+.DS_Store
+.vscode/

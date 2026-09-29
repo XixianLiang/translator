@@ -1,0 +1,24 @@
+{"route": "zh-ru", "source": "你好你可以告诉我红场怎么走吗", "translation": "Здравствуйте, не могли бы вы сказать мне, как добраться до Красной площади?", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 1910}
+{"route": "zh-ru", "source": "带我去红场。", "translation": "Отведи меня на Красную площадь.", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 912}
+{"route": "zh-ru", "source": "我不想去红场，我想去特里别尔卡。", "translation": "Я не хочу идти на Красную площадь, я хочу поехать в Териберку.", "method": "hymt", "qa": "review", "warning": "句中有多个地点，请核对出发地和目的地。", "elapsed_ms": 1521}
+{"route": "zh-ru", "source": "我想从摩尔曼斯克去特里别尔卡。", "translation": "Я хочу добраться из Мурманска в Териберку.", "method": "hymt", "qa": "review", "warning": "句中有多个地点，请核对出发地和目的地。", "elapsed_ms": 1130}
+{"route": "zh-ru", "source": "明天从CAN飞往SVO。", "translation": "Завтра рейс из CAN в SVO.", "method": "hymt", "qa": "review", "warning": "句中有多个地点，请核对出发地和目的地。", "elapsed_ms": 792}
+{"route": "zh-ru", "source": "我后天从SVO转机去MMK。", "translation": "Я пересаживаюсь через два дня из SVO в MMK.", "method": "hymt", "qa": "review", "warning": "句中有多个地点，请核对出发地和目的地。", "elapsed_ms": 1077}
+{"route": "zh-ru", "source": "从摩尔曼斯克到特里别尔卡的车多少钱？", "translation": "Сколько стоит билет на автобус из Мурманска в Териберку?", "method": "hymt", "qa": "review", "warning": "句中有多个地点，请核对出发地和目的地。", "elapsed_ms": 1386}
+{"route": "zh-ru", "source": "去红场的车票是150卢布，不是15卢布。", "translation": "Билет на Красную площадь стоит 150 рублей, а не 15.", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 1446}
+{"route": "zh-ru", "source": "请在这里停车，我要下车。", "translation": "Пожалуйста, остановитесь здесь, я выхожу.", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 991}
+{"route": "zh-ru", "source": "请问能刷卡吗？", "translation": "Можно оплатить картой?", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 552}
+{"route": "zh-ru", "source": "我预订了今晚的房间。", "translation": "У меня забронирован номер на эту ночь.", "method": "phrasebook", "qa": "ok", "warning": "", "elapsed_ms": 0}
+{"route": "zh-ru", "source": "我的航班取消了，我需要改签。", "translation": "Мой рейс отменили, мне нужно перебронировать билет.", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 1055}
+{"route": "zh-ru", "source": "去特里别尔卡的路今天通车吗？", "translation": "Дорога в Териберку сегодня открыта для проезда?", "method": "phrasebook", "qa": "ok", "warning": "", "elapsed_ms": 0}
+{"route": "zh-ru", "source": "我的护照丢了，请帮我报警。", "translation": "Я потерял паспорт, помогите, пожалуйста, обратиться в полицию.", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 1352}
+{"route": "ru-zh", "source": "Как пройти на Красную площадь?", "translation": "怎么去红场？", "method": "phrasebook", "qa": "ok", "warning": "", "elapsed_ms": 2}
+{"route": "ru-zh", "source": "Мне нужен билет до Териберки.", "translation": "我需要一张去捷里别尔卡的票。", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 737}
+{"route": "ru-zh", "source": "Отвезите меня в аэропорт Мурманска, пожалуйста.", "translation": "请带我去摩尔曼斯克机场。", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 633}
+{"route": "ru-zh", "source": "Сегодня дорога в Териберку закрыта из-за погоды.", "translation": "由于天气原因，今天通往捷里别尔卡的道路已封闭。", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 878}
+{"route": "ru-zh", "source": "Автобус отправляется в 15:30, а не в 13:30.", "translation": "公交车是在15:30出发，而不是13:30。", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 872}
+{"route": "ru-zh", "source": "Вы можете оплатить картой?", "translation": "您可以用卡支付吗？", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 443}
+{"route": "en-ru", "source": "How do I get to the nearest metro station?", "translation": "Как добраться до ближайшей станции метро?", "method": "hymt", "qa": "review", "warning": "请核对地名或机场代码。", "elapsed_ms": 959}
+{"route": "en-ru", "source": "Can you take me to Red Square?", "translation": "Можете отвезти меня на Красную площадь?", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 1046}
+{"route": "en-ru", "source": "My flight from CAN to SVO has been delayed.", "translation": "Мой рейс из CAN в SVO задерживается.", "method": "hymt", "qa": "review", "warning": "句中有多个地点，请核对出发地和目的地。", "elapsed_ms": 833}
+{"route": "ru-en", "source": "Где находится ближайшая станция метро?", "translation": "Where is the nearest subway station?", "method": "hymt", "qa": "ok", "warning": "", "elapsed_ms": 562}
