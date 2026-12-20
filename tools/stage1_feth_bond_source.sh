@@ -1,7 +1,7 @@
 #!/bin/bash
 # Experimental, local-only Internet Sharing source for this Mac.
 # Creates an owned feth pair and Ethernet Bond. Does not configure lo0, Wi-Fi,
-# Clash, pf, NAT, or Internet Sharing; verifies the default route is preserved.
+# Clash, pf, NAT, or Internet Sharing; preserves an existing default route.
 set -euo pipefail
 
 SERVICE='Translator Local Source'
@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="$ROOT/.state/feth-bond-source.state"
 NAT_PLIST='/Library/Preferences/SystemConfiguration/com.apple.nat.plist'
 
-usage() { echo "Usage: $0 status | setup [--apply] | prune [--apply] | teardown [--apply]"; }
+usage() { echo "Usage: $0 status | setup [--apply] | restore [--apply] | prune [--apply] | teardown [--apply]"; }
 exists() { /sbin/ifconfig "$1" >/dev/null 2>&1; }
 service_exists() {
   /usr/sbin/networksetup -listallnetworkservices | /usr/bin/awk -v wanted="$1" '
@@ -54,7 +54,9 @@ report() {
   if service_exists "$AUTO_SERVICE"; then echo 'auto_dhcp_service=present'; else echo 'auto_dhcp_service=absent'; fi
   if bond_has_ip; then echo "source_ip=$IP"; else echo 'source_ip=absent'; fi
   if loopback_ok; then echo 'loopback_127=present'; else echo 'loopback_127=MISSING'; fi
-  echo "default_device=$(default_device)"
+  local current_default
+  current_default="$(default_device)"
+  echo "default_device=${current_default:-none}"
   if sharing_off; then echo 'internet_sharing=off'; else echo 'internet_sharing=on-or-unknown'; fi
   if owned; then echo 'owned_by_helper=yes'; else echo 'owned_by_helper=no'; fi
 }
@@ -73,7 +75,6 @@ preflight_setup() {
   done
   ! service_exists "$SERVICE" || { echo "$SERVICE already exists; refusing to reuse it." >&2; return 1; }
   ! service_exists "$AUTO_SERVICE" || { echo "$AUTO_SERVICE already exists; refusing to reuse it." >&2; return 1; }
-  [[ -n "$(default_device)" ]] || { echo 'No current default route to preserve.' >&2; return 1; }
 }
 service_on_bond() {
   /usr/sbin/networksetup -listnetworkserviceorder | /usr/bin/awk -v wanted="${1:-$SERVICE}" -v device="$BOND" '
@@ -82,7 +83,7 @@ service_on_bond() {
     END {exit !ok}'
 }
 check_ready() {
-  local baseline="$1" failed=0 info
+  local baseline="$1" failed=0 info current_default
   for name in "$MEMBER" "$PEER" "$BOND"; do
     exists "$name" || { echo "CHECK FAILED: $name is absent." >&2; failed=1; }
   done
@@ -108,9 +109,12 @@ check_ready() {
     echo "CHECK FAILED: $MEMBER is not paired with $PEER." >&2; failed=1;
   }
   loopback_ok || { echo 'CHECK FAILED: 127.0.0.1 disappeared.' >&2; failed=1; }
-  [[ "$(default_device)" == "$baseline" ]] || {
-    echo "CHECK FAILED: default route changed from $baseline to $(default_device)." >&2; failed=1;
-  }
+  current_default="$(default_device)"
+  if [[ -n "$baseline" && "$current_default" != "$baseline" ]]; then
+    echo "CHECK FAILED: default route changed from $baseline to ${current_default:-none}." >&2; failed=1
+  elif [[ -z "$baseline" && "$current_default" == "$BOND" ]]; then
+    echo "CHECK FAILED: $BOND became the default route during offline setup." >&2; failed=1
+  fi
   sharing_off || { echo 'CHECK FAILED: Internet Sharing changed unexpectedly.' >&2; failed=1; }
   (( failed == 0 ))
 }
@@ -150,7 +154,7 @@ cleanup_owned() {
 }
 
 cmd="${1:-}"; mode="${2:-}"
-[[ "$cmd" == status || "$cmd" == setup || "$cmd" == prune || "$cmd" == teardown ]] || { usage >&2; exit 2; }
+[[ "$cmd" == status || "$cmd" == setup || "$cmd" == restore || "$cmd" == prune || "$cmd" == teardown ]] || { usage >&2; exit 2; }
 [[ -z "$mode" || "$mode" == '--apply' ]] || { usage >&2; exit 2; }
 if [[ "$cmd" == status ]]; then report; exit 0; fi
 
@@ -159,7 +163,7 @@ if [[ "$cmd" == setup ]]; then
   baseline="$(default_device)"
   if [[ "$mode" != '--apply' ]]; then
     echo "DRY RUN: create $MEMBER <-> $PEER, $BOND, then a separate '$SERVICE' network service at $IP/$MASK."
-    echo "Current default route: $baseline. Internet Sharing stays off."
+    echo "Current default route: ${baseline:-none (offline)}. Internet Sharing stays off."
     exit 0
   fi
   /usr/bin/sudo -v
@@ -215,7 +219,55 @@ if [[ "$cmd" == setup ]]; then
   success=1
   trap - EXIT
   echo "Source ready: $SERVICE ($BOND) at $IP. Internet Sharing is still off."
-  echo 'Now check Clash connectivity yourself before enabling Internet Sharing.'
+  echo 'No internet connection is required. Check local services before enabling Internet Sharing.'
+elif [[ "$cmd" == restore ]]; then
+  preflight_common
+  owned || { echo 'No matching ownership record; refusing to restore network objects.' >&2; exit 1; }
+  exists "$BOND" && service_on_bond || { echo "Expected '$SERVICE' on $BOND." >&2; exit 1; }
+  if exists "$MEMBER" || exists "$PEER"; then
+    if check_ready "$(default_device)"; then
+      echo "Source already ready: $SERVICE ($BOND) at $IP."
+      exit 0
+    fi
+    echo 'Virtual interfaces are only partially restored; refusing to replace them.' >&2
+    exit 1
+  fi
+  baseline="$(default_device)"
+  if [[ "$mode" != '--apply' ]]; then
+    echo "DRY RUN: restore $MEMBER <-> $PEER and $BOND at $IP; default route: ${baseline:-none (offline)}."
+    exit 0
+  fi
+  /usr/bin/sudo -v
+  success=0
+  rollback_restore() {
+    if (( success == 0 )); then
+      echo 'Restore did not validate; removing only the newly created virtual interfaces.' >&2
+      /usr/bin/sudo /sbin/ifconfig "$BOND" -bonddev "$MEMBER" 2>/dev/null || true
+      if exists "$MEMBER"; then /usr/bin/sudo /sbin/ifconfig "$MEMBER" -peer 2>/dev/null || true; fi
+      for name in "$PEER" "$MEMBER"; do
+        if exists "$name"; then
+          /usr/bin/sudo /sbin/ifconfig "$name" down 2>/dev/null || true
+          /usr/bin/sudo /sbin/ifconfig "$name" destroy 2>/dev/null || true
+        fi
+      done
+    fi
+  }
+  trap rollback_restore EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  /usr/bin/sudo /sbin/ifconfig "$MEMBER" create
+  /usr/bin/sudo /sbin/ifconfig "$PEER" create
+  /usr/bin/sudo /sbin/ifconfig "$MEMBER" peer "$PEER"
+  /usr/bin/sudo /sbin/ifconfig "$MEMBER" up
+  /usr/bin/sudo /sbin/ifconfig "$PEER" up
+  /usr/bin/sudo /sbin/ifconfig "$BOND" bondmode static
+  /usr/bin/sudo /sbin/ifconfig "$BOND" bonddev "$MEMBER"
+  if ! bond_has_ip; then /usr/bin/sudo /sbin/ifconfig "$BOND" inet "$IP" netmask "$MASK" up; fi
+  /bin/sleep 2
+  check_ready "$baseline" || exit 1
+  success=1
+  trap - EXIT
+  echo "Source restored: $SERVICE ($BOND) at $IP. No internet connection is required."
 elif [[ "$cmd" == prune ]]; then
   owned || { echo 'No matching ownership record; refusing to remove a service.' >&2; exit 1; }
   sharing_off || { echo 'Turn off Internet Sharing before pruning the extra service.' >&2; exit 1; }
@@ -233,7 +285,7 @@ elif [[ "$cmd" == prune ]]; then
   if ! bond_has_ip; then /usr/bin/sudo /sbin/ifconfig "$BOND" inet "$IP" netmask "$MASK" up; fi
   /bin/sleep 2
   check_ready "$baseline"
-  echo "Only '$SERVICE' remains on $BOND; default route and loopback are intact."
+  echo "Only '$SERVICE' remains on $BOND; loopback and any existing default route are intact."
 else
   owned || { echo 'No matching ownership record; refusing to remove network objects.' >&2; exit 1; }
   sharing_off || { echo 'Turn off Internet Sharing before removing the source.' >&2; exit 1; }

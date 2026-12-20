@@ -5,6 +5,7 @@ import ipaddress
 import os
 import pathlib
 import sys
+import threading
 
 TOOLS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
@@ -17,6 +18,7 @@ class OfflineServer(Server):
         super().__init__(address, handler)
         self.mode = "offline-asr-mt"
         self.engine = engine
+        self.image_semaphore = threading.BoundedSemaphore(1)
 
     def process_audio(self, audio, route):
         return self.engine(audio, route)
@@ -26,7 +28,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bind", default="10.10.10.1", help="explicit Mac AP IPv4")
     parser.add_argument("--port", type=int, default=8766)
-    parser.add_argument("--whisper-url", default=os.environ.get("WHISPER_INFERENCE_URL", "http://[::1]:8080/inference"))
+    parser.add_argument("--whisper-url", default=os.environ.get("WHISPER_INFERENCE_URL", "http://[::1]:18765/inference"))
     args = parser.parse_args()
     try:
         address = ipaddress.ip_address(args.bind)

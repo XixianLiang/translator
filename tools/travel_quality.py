@@ -17,6 +17,27 @@ ENTITIES = {
         "canonical": {"zh": "红场", "en": "Red Square", "ru": "Красная площадь"},
         "english": "Red Square",
     },
+    "armed_forces_cathedral": {
+        "zh": ("武装力量大教堂", "俄罗斯武装力量大教堂", "俄罗斯武装力量主教座堂"),
+        "en": ("main cathedral of the russian armed forces", "main cathedral of the armed forces", "cathedral of the resurrection of christ"),
+        "ru": ("главный храм вооружённых сил российской федерации", "главный храм вооруженных сил российской федерации", "главный храм вооружённых сил россии", "главный храм вооруженных сил россии", "главный храм вс рф", "главного храма вооружённых сил", "главного храма вооруженных сил", "главному храму вооружённых сил россии", "главному храму вооруженных сил россии", "главном храме вооружённых сил", "главном храме вооруженных сил"),
+        "canonical": {"zh": "武装力量大教堂", "en": "Main Cathedral of the Russian Armed Forces", "ru": "Главный храм Вооружённых Сил Российской Федерации"},
+        "english": "Main Cathedral of the Russian Armed Forces",
+    },
+    "winter_palace": {
+        "zh": ("冬宫", "冬季宫殿"),
+        "en": ("winter palace", "the winter palace"),
+        "ru": ("зимний дворец", "зимнего дворца", "зимнему дворцу", "зимним дворцом", "зимнем дворце"),
+        "canonical": {"zh": "冬宫", "en": "Winter Palace", "ru": "Зимний дворец"},
+        "english": "Winter Palace",
+    },
+    "aurora_hunting": {
+        "zh": ("追光", "追极光", "追逐北极光"),
+        "en": ("aurora hunting", "aurora chase", "aurora chasing", "northern lights hunting", "hunting for the northern lights", "chasing the northern lights"),
+        "ru": ("охота за северным сиянием", "охоту за северным сиянием", "охоте за северным сиянием", "охоты за северным сиянием", "охотиться за северным сиянием", "поиск северного сияния"),
+        "canonical": {"zh": "追极光", "en": "Northern Lights hunting", "ru": "охота за северным сиянием"},
+        "english": "Northern Lights hunting",
+    },
     "moscow": {
         "zh": ("莫斯科",), "en": ("moscow",), "ru": ("москва", "москву", "москве"),
         "canonical": {"zh": "莫斯科", "en": "Moscow", "ru": "Москва"}, "english": "Moscow",
@@ -196,8 +217,11 @@ def _entity_confirmed(text, entity_id, target_lang, source_text):
         }
         if any(value.casefold() in text.casefold() for value in inflections.get(entity_id, ())):
             return True
+    target_aliases = ENTITIES[entity_id].get(target_lang, ())
+    if entity_id in {"armed_forces_cathedral", "winter_palace", "aurora_hunting"} and any(
+            alias.casefold() in text.casefold() for alias in target_aliases):
+        return True
     if entity_id.endswith("_airport") and _expected_entity_text(entity_id, target_lang, source_text) == ENTITIES[entity_id]["canonical"][target_lang]:
-        target_aliases = ENTITIES[entity_id].get(target_lang, ())
         if any(alias.casefold() in text.casefold() for alias in target_aliases):
             return True
     return False

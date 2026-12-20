@@ -12,6 +12,7 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_BODY = 2 * 1024 * 1024
+MAX_IMAGE_BODY = 12 * 1024 * 1024
 REQUEST_TIMEOUT = 10
 
 
@@ -60,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {"ok": True, "mode": self.server.mode, "sample_rate": 16000, "channels": 1, "bits": 16})
 
     def do_POST(self):
-        if self.path not in {"/transcribe", "/recognize", "/translate"}:
+        if self.path not in {"/transcribe", "/recognize", "/translate", "/image"}:
             self.reply(404, {"error": "not_found"})
             return
         length = self.headers.get("Content-Length")
@@ -68,11 +69,18 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(411, {"error": "content_length_required"})
             return
         size = int(length)
-        max_size = 16384 if self.path == "/translate" else MAX_BODY
+        max_size = 16384 if self.path == "/translate" else (MAX_IMAGE_BODY if self.path == "/image" else MAX_BODY)
         if size <= 0 or size > max_size:
-            self.reply(413, {"error": "text_size_must_be_1_to_16384_bytes" if self.path == "/translate" else "audio_size_must_be_1_to_2097152_bytes"})
+            message = "text_size_must_be_1_to_16384_bytes" if self.path == "/translate" else (
+                "image_size_must_be_1_to_12582912_bytes" if self.path == "/image" else "audio_size_must_be_1_to_2097152_bytes")
+            self.reply(413, {"error": message})
             return
-        if self.path != "/translate" and size % 2:
+        if self.path == "/image":
+            if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() not in {
+                    "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"}:
+                self.reply(415, {"error": "expected_jpeg_png_heic_or_webp_image"})
+                return
+        elif self.path != "/translate" and size % 2:
             self.reply(400, {"error": "pcm16_body_length_must_be_even"})
             return
         if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
@@ -114,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
             except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
                 self.reply(400, {"error": "source_text_must_be_1_to_4096_characters"})
                 return
-        else:
+        elif self.path != "/image":
             content_type = self.headers.get("Content-Type", "")
             media, *params = content_type.split(";")
             parsed_params = {}
@@ -132,10 +140,20 @@ class Handler(BaseHTTPRequestHandler):
         if route not in {"ru-zh", "zh-ru", "en-ru", "ru-en"}:
             self.reply(400, {"error": "unsupported_translation_route"})
             return
+        if self.path == "/image":
+            if "X-Translation-Route" not in self.headers:
+                self.reply(400, {"error": "translation_route_required"})
+                return
+            if route not in {"ru-zh", "ru-en"}:
+                self.reply(400, {"error": "image_route_must_be_ru_zh_or_ru_en"})
+                return
         # Include route so retries cannot replay a translation in the wrong direction.
         digest_input = self.path.encode("ascii") + b"\0" + route.encode("ascii") + b"\0" + audio
         audio_digest = hashlib.sha256(digest_input).hexdigest()
-        if request_id:
+        # Image responses embed a PNG in base64 and can be multi-megabyte. Avoid
+        # retaining them in the general 128-entry response cache.
+        cacheable = bool(request_id) and self.path != "/image"
+        if cacheable:
             with self.server.cache_lock:
                 cached = self.server.cache.get(request_id)
                 if cached is not None:
@@ -145,8 +163,22 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.cache.move_to_end(request_id)
                     self.reply(200, cached["response"])
                     return
+        image_slot = None
         try:
-            if self.path == "/recognize" and hasattr(self.server, "engine"):
+            if self.path == "/image" and hasattr(self.server, "engine") and hasattr(self.server.engine, "translate_image"):
+                image_slot = getattr(self.server, "image_semaphore", None)
+                if image_slot is not None and not image_slot.acquire(blocking=False):
+                    image_slot = None
+                    self.reply(429, {"error": "image_translation_busy"})
+                    return
+                # OCR/model inference can take minutes; the request body itself is
+                # still bounded by the short upload deadline above.
+                self.connection.settimeout(900)
+                result = self.server.engine.translate_image(audio, route)
+            elif self.path == "/image":
+                self.reply(503, {"error": "image_translation_not_configured"})
+                return
+            elif self.path == "/recognize" and hasattr(self.server, "engine"):
                 result = self.server.engine.recognize(audio, route)
             elif self.path == "/translate" and hasattr(self.server, "engine"):
                 result = self.server.engine.translate_text(source_text, route)
@@ -159,9 +191,15 @@ class Handler(BaseHTTPRequestHandler):
             result["bytes_received"] = len(audio)
         except Exception as exc:
             print(f"Inference failed ({type(exc).__name__}): {exc}", flush=True)
+            if self.path == "/image" and getattr(exc, "http_status", None):
+                self.reply(exc.http_status, {"error": exc.code})
+                return
             self.reply(503, {"error": "local_inference_failed"})
             return
-        if request_id:
+        finally:
+            if image_slot is not None:
+                image_slot.release()
+        if cacheable:
             with self.server.cache_lock:
                 self.server.cache[request_id] = {"digest": audio_digest, "response": result}
                 while len(self.server.cache) > 128:

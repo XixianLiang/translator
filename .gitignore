@@ -7,5 +7,7 @@ android/**/build/
 .venv-*/
 models/
 references/
+freedict-*.stardict.tar.xz
+zho-rus/
 .DS_Store
 .vscode/

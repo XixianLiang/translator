@@ -31,7 +31,7 @@ def make_sample(language, folder):
 
 
 def main():
-    endpoint = os.environ.get("WHISPER_INFERENCE_URL", "http://[::1]:8080/inference")
+    endpoint = os.environ.get("WHISPER_INFERENCE_URL", "http://[::1]:18765/inference")
     engine = LocalInference(endpoint)
     engine.validate_ready()
     with tempfile.TemporaryDirectory(prefix="translator-stage4-") as temp:

@@ -6,6 +6,43 @@ from travel_quality import build_translation_prompt, detect_entities, translate_
 
 
 class TravelQualityTest(unittest.TestCase):
+    def test_added_travel_terms_cover_aliases_inflections_and_prompts(self):
+        self.assertEqual(detect_entities("我想去武装力量大教堂", "zh"), ["armed_forces_cathedral"])
+        self.assertEqual(detect_entities("Как пройти к Главному храму Вооружённых сил России?", "ru"),
+                         ["armed_forces_cathedral"])
+        self.assertEqual(detect_entities("Я был в Зимнем дворце.", "ru"), ["winter_palace"])
+        self.assertEqual(detect_entities("冬宫", "zh"), ["winter_palace"])
+        # Static viewing/tour references are not the specific aurora chasing activity.
+        self.assertEqual(detect_entities("今晚去看极光", "zh"), [])
+        self.assertEqual(detect_entities("观赏北极光", "zh"), [])
+        self.assertEqual(detect_entities("Northern Lights tour", "en"), [])
+        self.assertEqual(detect_entities("наблюдение северного сияния", "ru"), [])
+
+        cases = (
+            ("我想去追光", "zh", "ru", "охота за северным сиянием"),
+            ("追光团现在出发吗？", "zh", "en", "Northern Lights hunting"),
+            ("Бронирую охоту за северным сиянием.", "ru", "zh", "追极光"),
+        )
+        for text, source, target, expected in cases:
+            with self.subTest(text=text):
+                entities = detect_entities(text, source)
+                self.assertEqual(entities, ["aurora_hunting"])
+                prompt = build_translation_prompt(text, source, target, entities)
+                self.assertIn(expected, prompt)
+
+    def test_new_terms_are_hints_not_fixed_sentence_rewrites(self):
+        calls = []
+        result = translate_with_quality("我想去追光", "zh-ru",
+                                        lambda text, source, target: calls.append((text, source, target)) or
+                                        ("I want to go aurora hunting" if target == "en" else "Я хочу поехать на охоту за северным сиянием."),
+                                        "hymt")
+        self.assertEqual(result["translation_method"], "hymt")
+        self.assertEqual(result["text"], "Я хочу поехать на охоту за северным сиянием.")
+        self.assertEqual([call[1:] for call in calls], [("zh", "ru")])
+        synonym = translate_with_quality("我想去追光", "zh-ru",
+                                         lambda *_: "Я хочу охотиться за северным сиянием.", "hymt")
+        self.assertEqual(synonym["quality_status"], "ok")
+
     def test_place_and_code_boundaries(self):
         self.assertEqual(detect_entities("我从 CAN 飞到 MMK", "zh"), ["mmk_airport", "can_airport"])
         self.assertEqual(detect_entities("The can is here.", "en"), [])

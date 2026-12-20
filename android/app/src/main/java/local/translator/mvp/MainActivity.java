@@ -3,12 +3,21 @@ package local.translator.mvp;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
 import android.graphics.Typeface;
+import android.util.Base64;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
+import android.media.ExifInterface;
 import android.media.MediaRecorder;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
@@ -17,6 +26,9 @@ import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.net.Uri;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -35,7 +47,10 @@ import android.widget.TextView;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.Locale;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.Proxy;
@@ -47,6 +62,7 @@ import java.util.concurrent.TimeUnit;
 
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.Call;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -54,6 +70,10 @@ import okhttp3.Response;
 /** Two-person, face-to-face translator. Network and audio protocol intentionally match the MVP API. */
 public final class MainActivity extends Activity {
     private static final int SAMPLE_RATE = 16000, MAX_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+    private static final int PICK_IMAGE_REQUEST = 42;
+    private static final int TAKE_PHOTO_REQUEST = 43;
+    private static final String CAMERA_URI_STATE = "pendingCameraUri";
     private static final long MAX_RECORD_MS = 60_000;
     private final ExecutorService worker = Executors.newCachedThreadPool();
     private final ExecutorService healthWorker = Executors.newSingleThreadExecutor();
@@ -62,10 +82,18 @@ public final class MainActivity extends Activity {
     private EditText hostField;
     private LinearLayout drawer;
     private LinearLayout conversationRoot;
+    private ImageTranslationPage imagePage;
+    private Button imageEntry, drawerDone;
+    private ScrollView drawerScroll;
     private View scrim;
     private TextView drawerTitle, endpointLabel, languageLabel, networkHint, connectionLabel;
-    private Button drawerDone, previewButton;
+    private Button previewButton;
     private boolean drawerOpen, busy, destroyed;
+    private boolean showingImagePage;
+    private volatile int imageOperationId;
+    private volatile Call imageCall;
+    private int imagePickerOperationId;
+    private Uri pendingCameraUri;
     private String activeRoute, pendingRoute, resultRoute, pendingSource = "";
     private String activeRequestSource = "";
     private int operationId;
@@ -211,6 +239,15 @@ public final class MainActivity extends Activity {
         root.addView(basePane.card, new LinearLayout.LayoutParams(-1, 0, 1));
         frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
 
+        imagePage = new ImageTranslationPage(this, new ImageTranslationPage.Listener() {
+            @Override public void onTakePhoto() { openCamera(); }
+            @Override public void onChooseFromGallery() { openImagePicker(); }
+            @Override public void onTranslate(byte[] image, String mimeType, String route) { translateImage(image, mimeType, route); }
+            @Override public void onBack() { showConversationPage(); }
+        });
+        imagePage.setVisibility(View.GONE);
+        frame.addView(imagePage, new FrameLayout.LayoutParams(-1, -1));
+
         // Reserve only the padded left gutter for drawer swipes; the cards' text and controls remain clear.
         View edgeSwipe = new View(this); edgeSwipe.setClickable(true);
         edgeSwipe.setOnTouchListener(new View.OnTouchListener() {
@@ -235,25 +272,31 @@ public final class MainActivity extends Activity {
 
         scrim = new View(this); scrim.setBackgroundColor(0x66000000); scrim.setVisibility(View.GONE);
         scrim.setOnClickListener(v -> setDrawerOpen(false)); frame.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
-        drawer = new LinearLayout(this); drawer.setOrientation(LinearLayout.VERTICAL); drawer.setPadding(dp(16), dp(12), dp(16), dp(16)); drawer.setBackgroundColor(0xffe9edf3);
+        drawer = new LinearLayout(this); drawer.setOrientation(LinearLayout.VERTICAL); drawer.setBackgroundColor(0xffe9edf3);
         drawer.setOnApplyWindowInsetsListener((view, insets) -> { view.setPadding(dp(16), dp(12) + insets.getSystemWindowInsetTop(), dp(16), dp(16) + insets.getSystemWindowInsetBottom()); return insets; });
-        drawerTitle = text("连接与语言", 18, true); drawer.addView(drawerTitle);
-        endpointLabel = text("Mac 热点服务地址", 13, false); drawer.addView(endpointLabel); hostField = field("10.10.10.1:8766", "10.10.10.1:8766"); drawer.addView(hostField);
-        languageLabel = text("语言组合", 13, false); drawer.addView(languageLabel); languageField = new Spinner(this);
+        drawerScroll = new ScrollView(this); drawerScroll.setFillViewport(true);
+        LinearLayout drawerContent = new LinearLayout(this); drawerContent.setOrientation(LinearLayout.VERTICAL);
+        drawerContent.setPadding(dp(16), dp(12), dp(16), dp(16));
+        drawerScroll.addView(drawerContent);
+        drawer.addView(drawerScroll, new LinearLayout.LayoutParams(-1, -1));
+        drawerTitle = text("连接与语言", 18, true); drawerContent.addView(drawerTitle);
+        endpointLabel = text("Mac 热点服务地址", 13, false); drawerContent.addView(endpointLabel); hostField = field("10.10.10.1:8766", "10.10.10.1:8766"); drawerContent.addView(hostField);
+        languageLabel = text("语言组合", 13, false); drawerContent.addView(languageLabel); languageField = new Spinner(this);
         languageField.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"中文 ↔ Русский", "English ↔ Русский"}));
-        drawer.addView(languageField);
-        connectionLabel = text("连接状态", 13, true); drawer.addView(connectionLabel);
+        drawerContent.addView(languageField);
+        connectionLabel = text("连接状态", 13, true); drawerContent.addView(connectionLabel);
         connection = text("正在检查连接…", 14, true); connection.setPadding(dp(8), dp(6), dp(8), dp(6));
-        connection.setBackgroundColor(0xfff7f8fa); drawer.addView(connection);
-        networkHint = text("请加入 Mac 热点。上传只使用已验证的热点 Wi‑Fi，不会切换到蜂窝网络。", 13, false); networkHint.setPadding(0, dp(10), 0, dp(4)); drawer.addView(networkHint);
-        drawerDone = smallButton("完成"); drawerDone.setOnClickListener(v -> { setDrawerOpen(false); updateLanguageUi(); refreshConnection(); }); drawer.addView(drawerDone);
+        connection.setBackgroundColor(0xfff7f8fa); drawerContent.addView(connection);
+        networkHint = text("请加入 Mac 热点。上传只使用已验证的热点 Wi‑Fi，不会切换到蜂窝网络。", 13, false); networkHint.setPadding(0, dp(10), 0, dp(4)); drawerContent.addView(networkHint);
+        imageEntry = smallButton("图片翻译"); imageEntry.setOnClickListener(v -> { setDrawerOpen(false); showImagePage(); }); drawerContent.addView(imageEntry);
+        drawerDone = smallButton("完成"); drawerDone.setOnClickListener(v -> { setDrawerOpen(false); updateLanguageUi(); refreshConnection(); }); drawerContent.addView(drawerDone);
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             previewButton = smallButton("预览译文排版");
             previewButton.setOnClickListener(v -> {
                 try { Class.forName("local.translator.mvp.DebugPreview").getMethod("show", MainActivity.class).invoke(null, this); }
                 catch (Exception ignored) { }
             });
-            drawer.addView(previewButton);
+            drawerContent.addView(previewButton);
         }
         languageField.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int position, long id) { handleLanguageSelection(position); }
@@ -269,6 +312,19 @@ public final class MainActivity extends Activity {
                     v.setSystemGestureExclusionRects(java.util.Collections.singletonList(new android.graphics.Rect(0, 0, dp(40), v.getHeight()))));
         }
         updateLanguageUi(); renderResult(); refreshConnection(); main.postDelayed(healthRefresh, 8000);
+        if (state != null) {
+            String cameraUri = state.getString(CAMERA_URI_STATE);
+            if (cameraUri != null) {
+                pendingCameraUri = Uri.parse(cameraUri);
+                imagePickerOperationId = imageOperationId;
+                showImagePage();
+            }
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        if (pendingCameraUri != null) outState.putString(CAMERA_URI_STATE, pendingCameraUri.toString());
+        super.onSaveInstanceState(outState);
     }
 
     private boolean isEnglish() { return languageField != null && languageField.getSelectedItemPosition() == 1; }
@@ -350,8 +406,281 @@ public final class MainActivity extends Activity {
         russianPane.translationTitle.setText("Перевод");
         russianPane.edit.setText("Изменить оригинал"); russianPane.retry.setText("Перевести снова");
         russianPane.discard.setText("Отменить");
+        imageEntry.setText(isEnglish() ? "Image translation" : "图片翻译");
+        String previousImageRoute = imagePage.getRoute();
+        imagePage.setLanguage(isEnglish());
+        if (!previousImageRoute.equals(imagePage.getRoute())) cancelImageRequest();
         if (!hasOperationStatus && !busy && recorder == null && !pendingTurnActive) { basePane.state.setText(isEnglish() ? "Ready to talk" : "等待对话"); russianPane.state.setText("Можно говорить"); }
         renderResult();
+    }
+
+    private void showImagePage() {
+        if (drawerOpen) setDrawerOpen(false);
+        showingImagePage = true;
+        conversationRoot.setVisibility(View.GONE);
+        imagePage.setVisibility(View.VISIBLE);
+        imagePage.translateStaleImage();
+    }
+
+    private void showConversationPage() {
+        if (imagePage.isBusy()) {
+            cancelImageRequest();
+            imagePage.setCancelled();
+        }
+        showingImagePage = false;
+        imagePage.setVisibility(View.GONE);
+        conversationRoot.setVisibility(View.VISIBLE);
+    }
+
+    private void cancelImageRequest() {
+        imageOperationId++;
+        Call call = imageCall;
+        imageCall = null;
+        if (call != null) call.cancel();
+    }
+
+    private void openImagePicker() {
+        if (imagePage.isBusy()) cancelImageRequest();
+        imagePickerOperationId = ++imageOperationId;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try { startActivityForResult(intent, PICK_IMAGE_REQUEST); }
+        catch (Exception ex) { imagePage.setFailure("无法打开系统图片选择器"); }
+    }
+
+    private void openCamera() {
+        if (imagePage.isBusy()) cancelImageRequest();
+        imagePickerOperationId = ++imageOperationId;
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, "translator_" + System.currentTimeMillis() + ".jpg");
+        values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+        values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Translator");
+        try {
+            pendingCameraUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (pendingCameraUri == null) throw new IOException("无法创建照片");
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, pendingCameraUri);
+            intent.setClipData(ClipData.newRawUri("photo", pendingCameraUri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            startActivityForResult(intent, TAKE_PHOTO_REQUEST);
+        } catch (Exception ex) {
+            discardPendingCameraPhoto();
+            imagePage.setFailure("无法打开相机或创建照片");
+        }
+    }
+
+    private void discardPendingCameraPhoto() {
+        Uri uri = pendingCameraUri;
+        pendingCameraUri = null;
+        if (uri != null) {
+            try { getContentResolver().delete(uri, null, null); }
+            catch (Exception ignored) { }
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_IMAGE_REQUEST && requestCode != TAKE_PHOTO_REQUEST) return;
+        boolean captured = requestCode == TAKE_PHOTO_REQUEST;
+        Uri returnedUri = data == null ? null : data.getData();
+        Uri uri = captured && pendingCameraUri != null ? pendingCameraUri : returnedUri;
+        if (!showingImagePage || imagePickerOperationId != imageOperationId) {
+            if (captured) discardPendingCameraPhoto();
+            return;
+        }
+        if (resultCode != RESULT_OK) {
+            if (captured) discardPendingCameraPhoto();
+            if (captured) imagePage.setFailure("相机未完成拍摄");
+            return; // Picker cancellation is expected; camera cancellation is shown above.
+        }
+        if (uri == null) {
+            if (captured) discardPendingCameraPhoto();
+            imagePage.setFailure(captured ? "相机没有返回照片" : "未选择图片");
+            return;
+        }
+        final int id = ++imageOperationId;
+        imagePage.setReading();
+        worker.execute(() -> {
+            try {
+                String mime = acceptedImageMime(getContentResolver().getType(uri), uri);
+                if (mime == null) throw new IOException("仅支持 JPEG、PNG、HEIC、HEIF 或 WebP 图片");
+                byte[] bytes;
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    if (input == null) throw new IOException("无法读取所选图片");
+                    bytes = readLimited(input, MAX_IMAGE_BYTES);
+                }
+                Bitmap bitmap = decodePreview(bytes);
+                if (bitmap == null) throw new IOException("无法预览所选图片格式");
+                main.post(() -> {
+                    if (captured) {
+                        if (uri.equals(pendingCameraUri)) pendingCameraUri = null;
+                        else discardPendingCameraPhoto();
+                    }
+                    if (!destroyed && id == imageOperationId) imagePage.setSelectedImage(bytes, mime, bitmap);
+                });
+            } catch (Exception ex) {
+                main.post(() -> {
+                    if (captured) discardPendingCameraPhoto();
+                    if (!destroyed && id == imageOperationId) imagePage.setFailure(message(ex));
+                });
+            }
+        });
+    }
+
+    private String acceptedImageMime(String supplied, Uri uri) {
+        String mime = supplied == null ? "" : supplied.toLowerCase(Locale.ROOT).trim();
+        if ("image/jpg".equals(mime)) mime = "image/jpeg";
+        if ("image/jpeg".equals(mime) || "image/png".equals(mime) || "image/heic".equals(mime) ||
+                "image/heif".equals(mime) || "image/webp".equals(mime)) return mime;
+        String name = "";
+        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+        } catch (Exception ignored) { }
+        if (name != null) {
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+            if (lower.endsWith(".png")) return "image/png";
+            if (lower.endsWith(".heic")) return "image/heic";
+            if (lower.endsWith(".heif")) return "image/heif";
+            if (lower.endsWith(".webp")) return "image/webp";
+        }
+        return null;
+    }
+
+    private byte[] readLimited(InputStream input, int limit) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream(Math.min(limit, 64 * 1024));
+        byte[] buffer = new byte[32 * 1024];
+        int total = 0, count;
+        while ((count = input.read(buffer)) != -1) {
+            total += count;
+            if (total > limit) throw new IOException("图片超过 12 MiB 限制");
+            output.write(buffer, 0, count);
+        }
+        if (total == 0) throw new IOException("所选图片为空");
+        return output.toByteArray();
+    }
+
+    private Bitmap decodePreview(byte[] bytes) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+        int sample = 1;
+        while (bounds.outWidth / sample > 1440 || bounds.outHeight / sample > 1440) sample *= 2;
+        BitmapFactory.Options options = new BitmapFactory.Options(); options.inSampleSize = sample;
+        options.inPreferredConfig = Bitmap.Config.RGB_565;
+        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        if (bitmap == null) return null;
+        try {
+            ExifInterface exif = new ExifInterface(new ByteArrayInputStream(bytes));
+            int orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+            int degrees = orientation == ExifInterface.ORIENTATION_ROTATE_90 ? 90
+                    : orientation == ExifInterface.ORIENTATION_ROTATE_180 ? 180
+                    : orientation == ExifInterface.ORIENTATION_ROTATE_270 ? 270 : 0;
+            if (degrees != 0) {
+                Matrix rotation = new Matrix();
+                rotation.postRotate(degrees);
+                Bitmap upright = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), rotation, true);
+                if (upright != bitmap) bitmap.recycle();
+                bitmap = upright;
+            }
+        } catch (IOException ignored) { }
+        return bitmap;
+    }
+
+    private void translateImage(byte[] image, String mime, String route) {
+        if (image == null || image.length == 0 || image.length > MAX_IMAGE_BYTES) {
+            imagePage.setFailure("图片必须小于或等于 12 MiB"); return;
+        }
+        if (!"ru-zh".equals(route) && !"ru-en".equals(route)) {
+            imagePage.setFailure("图片翻译仅支持俄文→中文或俄文→英文"); return;
+        }
+        String host = hostField.getText().toString().trim();
+        Network wifi = findWifiNetwork();
+        if (wifi == null || !isAllowedEndpoint(host)) {
+            imagePage.setFailure("请连接已验证的 Mac 热点 Wi‑Fi"); refreshConnection(); return;
+        }
+        final int id = ++imageOperationId;
+        imagePage.setLoading();
+        worker.execute(() -> {
+            try {
+                String imageHost = host.substring(0, host.lastIndexOf(':')) + ":8767";
+                OkHttpClient client = clientFor(wifi).newBuilder()
+                        .readTimeout(16, TimeUnit.MINUTES).writeTimeout(60, TimeUnit.SECONDS)
+                        .callTimeout(17, TimeUnit.MINUTES).build();
+                Request request = new Request.Builder().url("http://" + imageHost + "/image")
+                        .header("X-Request-ID", UUID.randomUUID().toString())
+                        .header("X-Translation-Route", route)
+                        .post(RequestBody.create(image, MediaType.get(mime))).build();
+                Call call = client.newCall(request);
+                imageCall = call;
+                if (destroyed || id != imageOperationId) { call.cancel(); return; }
+                String responseJson;
+                try (Response response = call.execute()) {
+                    if (response.body() == null) throw new IOException("Mac 图片服务没有返回结果");
+                    responseJson = response.body().string();
+                    if (!response.isSuccessful()) throw new IOException(imageHttpError(response.code(), responseJson));
+                } finally {
+                    if (imageCall == call) imageCall = null;
+                }
+                JSONObject body = new JSONObject(responseJson);
+                String encoded = body.optString("rendered_image_base64", "");
+                if (encoded.isEmpty()) throw new IOException("响应缺少重绘图片");
+                byte[] renderedBytes = Base64.decode(encoded, Base64.DEFAULT);
+                Bitmap rendered = decodePreview(renderedBytes);
+                if (rendered == null) throw new IOException("无法解码 Mac 返回的译文图片");
+                String[] text = imageText(body);
+                main.post(() -> { if (!destroyed && id == imageOperationId) imagePage.setResult(rendered, text[0], text[1], text[2], route); });
+            } catch (Exception ex) {
+                main.post(() -> { if (!destroyed && id == imageOperationId) imagePage.setFailure(message(ex)); });
+            }
+        });
+    }
+
+    private String[] imageText(JSONObject body) {
+        StringBuilder source = new StringBuilder(), translation = new StringBuilder(), warnings = new StringBuilder();
+        org.json.JSONArray rows = body.optJSONArray("rows");
+        if (rows == null) rows = body.optJSONArray("regions");
+        if (rows != null) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i); if (row == null) continue;
+                String original = row.optString("source_text", row.optString("text", "")).trim();
+                String translated = row.optString("translation", row.optString("translated_text", "")).trim();
+                String price = row.optString("price", "").trim(), time = row.optString("time", "").trim();
+                if (!price.isEmpty() || !time.isEmpty()) original += (original.isEmpty() ? "" : "  ·  ") + price + (price.isEmpty() || time.isEmpty() ? "" : "  ·  ") + time;
+                if (!original.isEmpty()) appendLine(source, original);
+                if (!translated.isEmpty()) appendLine(translation, translated);
+                String warning = row.optString("quality_warning", "").trim();
+                if (row.optBoolean("review_required", false) && warning.isEmpty()) warning = "请核对这行 OCR 与译文。";
+                if (!warning.isEmpty()) appendLine(warnings, warning);
+            }
+        }
+        if (source.length() == 0) {
+            org.json.JSONArray boxes = body.optJSONArray("ocr_boxes");
+            if (boxes == null) boxes = body.optJSONArray("regions");
+            if (boxes != null) for (int i = 0; i < boxes.length(); i++) {
+                JSONObject item = boxes.optJSONObject(i); if (item != null) appendLine(source, item.optString("text", item.optString("source_text", "")).trim());
+            }
+        }
+        String warning = body.optString("quality_warning", "").trim();
+        if (!warning.isEmpty()) appendLine(warnings, warning);
+        return new String[]{source.toString(), translation.toString(), warnings.toString()};
+    }
+
+    private String imageHttpError(int code, String responseJson) {
+        String error = "";
+        try { error = new JSONObject(responseJson).optString("error", ""); } catch (Exception ignored) { }
+        if (code == 413 || error.contains("image_size")) return "图片超过 Mac 服务的 12 MiB 限制";
+        if (code == 415 || error.contains("expected_jpeg")) return "图片格式不受支持，请选择 JPEG、PNG、HEIC、HEIF 或 WebP";
+        if (code == 503 || error.contains("local_inference_failed")) return "Mac 图片服务暂不可用或本地推理失败";
+        if (code == 411) return "Mac 图片服务未收到图片长度";
+        return "Mac 图片服务返回 HTTP " + code + (error.isEmpty() ? "" : "（" + error + "）");
+    }
+
+    private void appendLine(StringBuilder builder, String value) {
+        if (value == null || value.isEmpty()) return;
+        if (builder.length() > 0) builder.append('\n');
+        builder.append(value);
     }
 
     private void refreshConnection() {
@@ -731,9 +1060,9 @@ public final class MainActivity extends Activity {
     private boolean isAllowedEndpoint(String value) { return value.matches("10\\.10\\.10\\.1:8766"); }
     private String message(Exception e) { return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
     private void setDrawerOpen(boolean open) { drawerOpen = open; scrim.setVisibility(open ? View.VISIBLE : View.GONE); drawer.setVisibility(open ? View.VISIBLE : View.GONE); }
-    @Override public void onBackPressed() { if (drawerOpen) setDrawerOpen(false); else super.onBackPressed(); }
+    @Override public void onBackPressed() { if (drawerOpen) setDrawerOpen(false); else if (showingImagePage) showConversationPage(); else super.onBackPressed(); }
     @Override protected void onResume() { super.onResume(); refreshConnection(); }
-    @Override protected void onDestroy() { destroyed = true; operationId++; main.removeCallbacks(healthRefresh); releaseRecorder(); worker.shutdownNow(); healthWorker.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() { destroyed = true; operationId++; imageOperationId++; main.removeCallbacks(healthRefresh); releaseRecorder(); worker.shutdownNow(); healthWorker.shutdownNow(); super.onDestroy(); }
 
     private int dp(float n) { return (int)(n * getResources().getDisplayMetrics().density + 0.5f); }
     private TextView text(String s, int size, boolean bold) { TextView t = new TextView(this); t.setText(s); t.setTextSize(size); if (bold) t.setTypeface(null, Typeface.BOLD); t.setPadding(0, dp(3), 0, dp(3)); return t; }

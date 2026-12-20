@@ -1,0 +1,3 @@
+# OpenCC's complete Simplified-to-Traditional conversion tables; used for
+# looking up Simplified Chinese against FreeDict's Traditional headwords.
+opencc-python-reimplemented==0.1.7
